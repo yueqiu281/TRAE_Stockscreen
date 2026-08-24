@@ -25,6 +25,17 @@ static uint32_t lastClockMs= 0;
 static int      gBattSoc   = -1;   // 电量 0..100，-1 = 电量计不在位
 static uint32_t lastBattMs = 0;
 
+// 息屏：任意键唤醒，超时自动关背光
+static bool     screenOn   = true;
+static uint32_t lastActivityMs = 0;
+static uint32_t lastBtnMs  = 0;
+
+static bool isKeyPressed() {
+  int raw = analogRead(BTN_ADC_PIN);          // 12-bit: 0~4095
+  int mv  = (uint32_t)raw * 3300 / 4095;      // → 0~3300mV
+  return mv < BTN_PRESS_MV;
+}
+
 // 屏幕时钟：服务器时间 + 本地经过时间（秒级足够）
 static uint32_t nowEpoch() {
   if (!haveData || !lastTs) return 0;
@@ -64,14 +75,18 @@ static void doFetch() {
       lastTs = maxTs;
     }
   }
-  uiRender(tft, quotes, WATCHLIST_COUNT,
-           WiFi.status() == WL_CONNECTED, okF, haveData, lastTs, gBattSoc);
+  if (screenOn) {
+    uiRender(tft, quotes, WATCHLIST_COUNT,
+             WiFi.status() == WL_CONNECTED, okF, haveData, lastTs, gBattSoc);
+  }
 }
 
 void setup() {
   delay(300);
   log_i("=== stockscreen boot ===");
   disableLoopWDT();   // 抓取可能阻塞数秒，避免任务看门狗误杀
+
+  analogReadResolution(12);   // 0~4095
 
 #if TFT_BL_PIN >= 0
   pinMode(TFT_BL_PIN, OUTPUT);
@@ -85,12 +100,34 @@ void setup() {
   batteryInit();
   connectWiFi();
   lastFetchMs = millis() - REFRESH_TRADING_MS;   // 启动后立刻抓一次
+  lastActivityMs = millis();
 }
 
 void loop() {
   uint32_t now = millis();
   bool wifiOk = WiFi.status() == WL_CONNECTED;
 
+  // ---- 按键检测（每 100ms 采样一次，去抖）----
+  if (now - lastBtnMs >= 100) {
+    lastBtnMs = now;
+    if (isKeyPressed()) {
+      lastActivityMs = now;
+      if (!screenOn) {
+        digitalWrite(TFT_BL_PIN, HIGH);
+        screenOn = true;
+        doFetch();   // 唤醒后立即刷新一帧
+      }
+    }
+  }
+
+  // ---- 息屏超时 ----
+  if (screenOn && (now - lastActivityMs > SCREEN_TIMEOUT_MS)) {
+    digitalWrite(TFT_BL_PIN, LOW);
+    screenOn = false;
+    log_i("[息屏] %lus 无操作", (unsigned long)SCREEN_TIMEOUT_MS / 1000);
+  }
+
+  // ---- WiFi 重连 ----
   if (!wifiOk && now - lastFetchMs > 10000) {
     lastFetchMs = now;
     log_i("[WiFi] 断线，重连...");
@@ -98,8 +135,8 @@ void loop() {
     WiFi.reconnect();
   }
 
+  // ---- 行情抓取（息屏时仍保持抓取，唤醒即可见最新数据）----
   if (wifiOk) {
-    // 刷新间隔：按服务器时间判断交易时段；没有数据时用快节奏先拿到首帧
     uint32_t interval = haveData
         ? (isTradingTime(lastTs) ? REFRESH_TRADING_MS : REFRESH_IDLE_MS)
         : 4000;
@@ -119,8 +156,8 @@ void loop() {
     }
   }
 
-  // 每秒局部刷新时钟与状态标签
-  if (now - lastClockMs >= 1000) {
+  // 每秒局部刷新时钟与状态标签（仅亮屏时渲染）
+  if (screenOn && now - lastClockMs >= 1000) {
     lastClockMs = now;
     uiRenderClock(tft, nowEpoch(), gBattSoc);
   }

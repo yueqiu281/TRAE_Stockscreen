@@ -45,6 +45,14 @@ static const char* WATCH_NAMES[] = {"上汽集团", "宗申动力", "中国西�
 #define TFT_RST  -1   // 官方板复位脚硬接 3.3V，不接 MCU
 #define TFT_BL_PIN 21 // 背光控制引脚，没有则填 -1（常亮）
 
+// ---------- 按键（三键共用 GPIO0 ADC 分压，来源 bsp_pins.h）----------
+// 任意键按下唤醒屏幕；松开时 ADC 约 3300mV，按下时 < 1900mV
+#define BTN_ADC_PIN        0      // GPIO0 / ADC1_CH0
+#define BTN_PRESS_MV       1900   // 低于此值判定为有键按下
+
+// ---------- 息屏超时 ----------
+#define SCREEN_TIMEOUT_MS  20000  // 20 秒无按键操作自动息屏
+
 // ---------- 刷新频率 ----------
 #define REFRESH_TRADING_MS 4000    // 交易时段刷新间隔
 #define REFRESH_IDLE_MS    60000   // 非交易时段（休市）刷新间隔
